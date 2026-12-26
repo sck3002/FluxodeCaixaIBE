@@ -1149,9 +1149,6 @@ function renderReportArea(){
     html += `<tr class="total-row"><td colspan="4">Total do período</td><td class="num">${formatMoeda(totalEntradas)}</td><td class="num">${formatMoeda(totalSaidas)}</td></tr>
       <tr class="saldo-row"><td colspan="4">Saldo atual</td><td class="num" colspan="2">${formatMoeda(atual)}</td></tr>
       </tbody></table></div>`;
-    if(totalTransferencias > 0){
-      html += `<div class="summary-row" style="color:var(--ink-soft);font-size:.78rem;font-style:italic;"><span>Transferências entre contas no período (não somadas acima — movimentação interna)</span><span>${formatMoeda(totalTransferencias)}</span></div>`;
-    }
   } else {
     // consolidado por categoria (transferências internas ficam de fora
     // desta tabela, pois não são uma categoria de receita/despesa real)
@@ -1173,9 +1170,6 @@ function renderReportArea(){
       <div class="summary-row"><span>Saldo anterior</span><span>${formatMoeda(anterior)}</span></div>
       <div class="summary-row"><span>Resultado do período</span><span>${formatMoeda(totalEntradas-totalSaidas)}</span></div>
       <div class="summary-row bold"><span>Saldo atual</span><span>${formatMoeda(atual)}</span></div>`;
-    if(totalTransferencias > 0){
-      html += `<div class="summary-row" style="color:var(--ink-soft);font-size:.78rem;font-style:italic;"><span>Transferências entre contas no período (não somadas acima — movimentação interna)</span><span>${formatMoeda(totalTransferencias)}</span></div>`;
-    }
   }
 
   html += `<div class="btn-row no-print">
@@ -1263,19 +1257,8 @@ function compartilharPDF(){
     head, body, startY: 56, styles:{fontSize:8}, headStyles:{fillColor:[31,71,52]}
   });
 
-  let afterTableY = doc.lastAutoTable.finalY;
-  if(totalTransferencias > 0){
-    doc.setFont('helvetica','italic');
-    doc.setFontSize(8);
-    doc.setTextColor(120,120,120);
-    doc.text(`Transferências entre contas no período (não somadas acima — movimentação interna): ${formatMoedaPDF(totalTransferencias)}`, 14, afterTableY + 6);
-    doc.setTextColor(0,0,0);
-    doc.setFont('helvetica','normal');
-    afterTableY += 6;
-  }
-
   // Linhas de assinatura
-  const finalY = afterTableY + 25;
+  const finalY = doc.lastAutoTable.finalY + 25;
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 14;
   const colWidth = (pageWidth - margin*2) / ASSINATURAS.length;
@@ -1330,9 +1313,6 @@ function exportarCSV(){
   }
   out.push(['','Total do Período','','', csvNum(totalEntradas), csvNum(totalSaidas)]);
   out.push(['','Saldo Atual','','', csvNum(atual>=0?atual:0), csvNum(atual<0?-atual:0)]);
-  if(totalTransferencias > 0){
-    out.push(['','Transferências entre contas no período (não somadas acima)','','', csvNum(totalTransferencias), '']);
-  }
 
   const csv = toCSV(out);
   downloadFile(csv, `boletim_${f.inicio}_a_${f.fim}.csv`, 'text/csv;charset=utf-8');
