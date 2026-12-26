@@ -1075,15 +1075,47 @@ function assinaturasHTML(){
   </div>`;
 }
 
+// Ordena as categorias do relatório consolidado: primeiro as de entrada,
+// depois as de saída; dentro de cada grupo, ordem alfabética.
+function ordenarCategoriasConsolidado(porCategoria){
+  return Object.keys(porCategoria).sort((a,b)=>{
+    const grupoA = porCategoria[a].entrada > 0 ? 0 : 1;
+    const grupoB = porCategoria[b].entrada > 0 ? 0 : 1;
+    if(grupoA !== grupoB) return grupoA - grupoB;
+    return a.localeCompare(b,'pt-BR');
+  });
+}
+
+// Transferências entre contas não são entrada/saída real de recursos da
+// igreja: o mesmo valor sai de uma conta e entra em outra. Quando o
+// relatório é de "todas as contas", elas são removidas do total de
+// Entradas/Saídas para não inflar o resultado apresentado — mas continuam
+// listadas nos lançamentos e aparecem numa linha informativa à parte, para
+// manter a rastreabilidade. Quando o relatório é de uma única conta, a
+// transferência é um movimento real daquela conta específica e continua
+// entrando no total normalmente.
+function computeReportTotais(f, rows){
+  const consideraTransferencias = f.conta !== 'todas';
+  const totalEntradas = rows
+    .filter(r=>r.tipo==='entrada' && (consideraTransferencias || r.categoria!==CAT_TRANSFER))
+    .reduce((a,r)=>a+r.valor,0);
+  const totalSaidas = rows
+    .filter(r=>r.tipo==='saida' && (consideraTransferencias || r.categoria!==CAT_TRANSFER))
+    .reduce((a,r)=>a+r.valor,0);
+  const totalTransferencias = consideraTransferencias ? 0 : rows
+    .filter(r=>r.categoria===CAT_TRANSFER && r.tipo==='saida')
+    .reduce((a,r)=>a+r.valor,0);
+  const anterior = saldoAnterior(f);
+  const atual = anterior + totalEntradas - totalSaidas;
+  return { totalEntradas, totalSaidas, totalTransferencias, anterior, atual };
+}
+
 function renderReportArea(){
   const f = state.reportFilters;
   if(!state.reportResult) return '';
 
   const rows = state.reportResult;
-  const totalEntradas = rows.filter(r=>r.tipo==='entrada').reduce((a,r)=>a+r.valor,0);
-  const totalSaidas = rows.filter(r=>r.tipo==='saida').reduce((a,r)=>a+r.valor,0);
-  const anterior = saldoAnterior(f);
-  const atual = anterior + totalEntradas - totalSaidas;
+  const { totalEntradas, totalSaidas, totalTransferencias, anterior, atual } = computeReportTotais(f, rows);
 
   let html = `<div class="card">` + letterheadHTML() + `
     <h2 class="section-title">Resultado
@@ -1103,10 +1135,12 @@ function renderReportArea(){
       </tr></thead><tbody>
       <tr class="saldo-row"><td colspan="4">Saldo anterior</td><td class="num" colspan="2">${formatMoeda(anterior)}</td></tr>`;
     for(const r of rows){
-      html += `<tr>
+      const isTransfer = r.categoria === CAT_TRANSFER;
+      const catLabel = escHtml(r.categoria) + (isTransfer ? ' <span style="color:var(--ink-soft);font-weight:400;">(interna)</span>' : '');
+      html += `<tr${isTransfer?' style="opacity:.65;"':''}>
         <td>${formatDataBR(r.data)}</td>
         <td>${escHtml(r.historico)}</td>
-        <td>${escHtml(r.categoria)}</td>
+        <td>${catLabel}</td>
         <td>${escHtml(r.conta)}</td>
         <td class="num">${r.tipo==='entrada'?formatMoeda(r.valor):''}</td>
         <td class="num">${r.tipo==='saida'?formatMoeda(r.valor):''}</td>
@@ -1115,14 +1149,19 @@ function renderReportArea(){
     html += `<tr class="total-row"><td colspan="4">Total do período</td><td class="num">${formatMoeda(totalEntradas)}</td><td class="num">${formatMoeda(totalSaidas)}</td></tr>
       <tr class="saldo-row"><td colspan="4">Saldo atual</td><td class="num" colspan="2">${formatMoeda(atual)}</td></tr>
       </tbody></table></div>`;
+    if(totalTransferencias > 0){
+      html += `<div class="summary-row" style="color:var(--ink-soft);font-size:.78rem;font-style:italic;"><span>Transferências entre contas no período (não somadas acima — movimentação interna)</span><span>${formatMoeda(totalTransferencias)}</span></div>`;
+    }
   } else {
-    // consolidado por categoria
+    // consolidado por categoria (transferências internas ficam de fora
+    // desta tabela, pois não são uma categoria de receita/despesa real)
     const porCategoria = {};
     for(const r of rows){
+      if(r.categoria === CAT_TRANSFER) continue;
       if(!porCategoria[r.categoria]) porCategoria[r.categoria] = {entrada:0, saida:0};
       porCategoria[r.categoria][r.tipo] += r.valor;
     }
-    const categorias = Object.keys(porCategoria).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+    const categorias = ordenarCategoriasConsolidado(porCategoria);
     html += `<div class="table-wrap"><table class="report">
       <thead><tr><th>Categoria</th><th class="num">Entradas</th><th class="num">Saídas</th></tr></thead><tbody>`;
     for(const cat of categorias){
@@ -1134,6 +1173,9 @@ function renderReportArea(){
       <div class="summary-row"><span>Saldo anterior</span><span>${formatMoeda(anterior)}</span></div>
       <div class="summary-row"><span>Resultado do período</span><span>${formatMoeda(totalEntradas-totalSaidas)}</span></div>
       <div class="summary-row bold"><span>Saldo atual</span><span>${formatMoeda(atual)}</span></div>`;
+    if(totalTransferencias > 0){
+      html += `<div class="summary-row" style="color:var(--ink-soft);font-size:.78rem;font-style:italic;"><span>Transferências entre contas no período (não somadas acima — movimentação interna)</span><span>${formatMoeda(totalTransferencias)}</span></div>`;
+    }
   }
 
   html += `<div class="btn-row no-print">
@@ -1165,10 +1207,7 @@ function bindReportButtons(){
 function compartilharPDF(){
   const f = state.reportFilters;
   const rows = state.reportResult;
-  const anterior = saldoAnterior(f);
-  const totalEntradas = rows.filter(r=>r.tipo==='entrada').reduce((a,r)=>a+r.valor,0);
-  const totalSaidas = rows.filter(r=>r.tipo==='saida').reduce((a,r)=>a+r.valor,0);
-  const atual = anterior + totalEntradas - totalSaidas;
+  const { totalEntradas, totalSaidas, totalTransferencias, anterior, atual } = computeReportTotais(f, rows);
 
   const doc = new jspdf.jsPDF();
   doc.addImage(LOGO_IGREJA_B64, 'PNG', 14, 10, 22, 22);
@@ -1194,8 +1233,9 @@ function compartilharPDF(){
     body = [];
     body.push(['', 'Saldo anterior', '', '', anterior>=0?formatMoedaPDF(anterior):'', anterior<0?formatMoedaPDF(-anterior):'']);
     for(const r of rows){
+      const categoriaLabel = r.categoria === CAT_TRANSFER ? `${r.categoria} (interna)` : r.categoria;
       body.push([
-        formatDataBR(r.data), r.historico, r.categoria, r.conta,
+        formatDataBR(r.data), r.historico, categoriaLabel, r.conta,
         r.tipo==='entrada' ? formatMoedaPDF(r.valor) : '',
         r.tipo==='saida' ? formatMoedaPDF(r.valor) : ''
       ]);
@@ -1206,10 +1246,11 @@ function compartilharPDF(){
     head = [['Categoria','Entradas','Saídas']];
     const porCategoria = {};
     for(const r of rows){
+      if(r.categoria === CAT_TRANSFER) continue;
       if(!porCategoria[r.categoria]) porCategoria[r.categoria] = {entrada:0, saida:0};
       porCategoria[r.categoria][r.tipo] += r.valor;
     }
-    body = Object.keys(porCategoria).sort((a,b)=>a.localeCompare(b,'pt-BR')).map(cat=>{
+    body = ordenarCategoriasConsolidado(porCategoria).map(cat=>{
       const v = porCategoria[cat];
       return [cat, v.entrada?formatMoedaPDF(v.entrada):'—', v.saida?formatMoedaPDF(v.saida):'—'];
     });
@@ -1222,8 +1263,19 @@ function compartilharPDF(){
     head, body, startY: 56, styles:{fontSize:8}, headStyles:{fillColor:[31,71,52]}
   });
 
+  let afterTableY = doc.lastAutoTable.finalY;
+  if(totalTransferencias > 0){
+    doc.setFont('helvetica','italic');
+    doc.setFontSize(8);
+    doc.setTextColor(120,120,120);
+    doc.text(`Transferências entre contas no período (não somadas acima — movimentação interna): ${formatMoedaPDF(totalTransferencias)}`, 14, afterTableY + 6);
+    doc.setTextColor(0,0,0);
+    doc.setFont('helvetica','normal');
+    afterTableY += 6;
+  }
+
   // Linhas de assinatura
-  const finalY = doc.lastAutoTable.finalY + 25;
+  const finalY = afterTableY + 25;
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 14;
   const colWidth = (pageWidth - margin*2) / ASSINATURAS.length;
@@ -1259,22 +1311,18 @@ function compartilharPDF(){
 function exportarCSV(){
   const f = state.reportFilters;
   const rows = state.reportResult;
-  const anterior = saldoAnterior(f);
-  const totalEntradas = rows.filter(r=>r.tipo==='entrada').reduce((a,r)=>a+r.valor,0);
-  const totalSaidas = rows.filter(r=>r.tipo==='saida').reduce((a,r)=>a+r.valor,0);
-  const atual = anterior + totalEntradas - totalSaidas;
+  const { totalEntradas, totalSaidas, totalTransferencias, anterior, atual } = computeReportTotais(f, rows);
 
   const out = [];
   out.push([`BOLETIM DE CAIXA - ${formatDataBR(f.inicio)} a ${formatDataBR(f.fim)} - ${f.conta==='todas'?'TODAS AS CONTAS':f.conta.toUpperCase()}`]);
   out.push(['DATA','HISTÓRICO','CATEGORIA','CONTA','ENTRADAS R$','SAÍDAS R$']);
-  out.push(['','Saldo Anterior','','','', '']);
-  out[2][4] = ''; out[2][5] = '';
   out.push(['', 'Saldo Anterior', '', '', csvNum(anterior>=0?anterior:0), csvNum(anterior<0?-anterior:0)]);
   for(const r of rows){
+    const categoriaLabel = r.categoria === CAT_TRANSFER ? `${r.categoria} (interna)` : r.categoria;
     out.push([
       formatDataBR(r.data),
       r.historico,
-      r.categoria,
+      categoriaLabel,
       r.conta,
       r.tipo==='entrada' ? csvNum(r.valor) : '',
       r.tipo==='saida' ? csvNum(r.valor) : ''
@@ -1282,6 +1330,9 @@ function exportarCSV(){
   }
   out.push(['','Total do Período','','', csvNum(totalEntradas), csvNum(totalSaidas)]);
   out.push(['','Saldo Atual','','', csvNum(atual>=0?atual:0), csvNum(atual<0?-atual:0)]);
+  if(totalTransferencias > 0){
+    out.push(['','Transferências entre contas no período (não somadas acima)','','', csvNum(totalTransferencias), '']);
+  }
 
   const csv = toCSV(out);
   downloadFile(csv, `boletim_${f.inicio}_a_${f.fim}.csv`, 'text/csv;charset=utf-8');
